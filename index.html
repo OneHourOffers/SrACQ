@@ -772,6 +772,8 @@ body { background: var(--bg); color: var(--text); font-family: "Archivo", sans-s
 .da-acq-btn.on { background:var(--accent); border-color:var(--accent); color:#fff; }
 .da-acq-err { display:none; font-size:11px; color:var(--red); margin-top:-14px; margin-bottom:16px; }
 .da-acq-err.show { display:block; }
+.da-disc-note { font-size:12px; color:var(--text-muted); margin-top:-10px; margin-bottom:16px; }
+.da-disc-warn { font-size:12px; font-weight:600; color:var(--coral); margin-top:-10px; margin-bottom:16px; }
 /* COE custom date picker — weekends disabled (title companies can't close weekends) */
 .da-date { position: relative; }
 .da-date-display { cursor: pointer; background: var(--bg); }
@@ -1673,6 +1675,17 @@ body { background: var(--bg); color: var(--text); font-family: "Archivo", sans-s
           <button type="button" class="da-acq-btn" data-dealtype="Novation">Novation</button>
         </div>
         <input type="hidden" id="da-dealtype-val" name="dealType" value="Cash">
+
+        <div>
+          <div class="da-subhead" style="margin-top:22px;">Wholesale Disclosure <span class="req">*</span></div>
+          <div class="da-acq" id="da-disc">
+            <button type="button" class="da-acq-btn on" data-disc="Yes">Include</button>
+            <button type="button" class="da-acq-btn" data-disc="No">Don't include</button>
+          </div>
+          <div class="da-disc-note" id="da-disc-note"></div>
+          <div class="da-disc-warn" id="da-disc-warn" role="status" hidden>&#9888; This property is in Ohio. The disclosure form says an Ohio owner has to sign it before the contract. Only leave it off if they already have.</div>
+        </div>
+        <input type="hidden" id="da-disc-val" name="wholesaleDisclosure" value="Yes">
 
         <div class="da-subhead" style="margin-top:22px;">Sr. ACQ — who's sending this <span class="req">*</span></div>
         <div class="da-acq" id="da-acq">
@@ -3964,6 +3977,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') lbClose(); }
   function acChoose(i){
     const r = acItems[i]; if(!r) return;
     addrEl.value = r.full;
+    discSync();
     addrEl.classList.remove('err'); addrEl.closest('.da-field').classList.remove('show-err');
     acClose();
   }
@@ -4321,6 +4335,29 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') lbClose(); }
     });
   });
 
+  // Wholesale Disclosure (Include / Don't include). Every Ohio agreement needs it,
+  // Cash or Novation; other states don't. The backend reads "wholesaleDisclosure"
+  // and adds or removes that page on the DocuSign envelope.
+  // The property's state sets it: Ohio = on, any other state = off. It stays on
+  // until a state is recognized. A rep can still flip it by hand; changing the
+  // address to a different state sets it again.
+  let discPick = 'Yes', discState = '';
+  function discSync(){
+    const st = tcAddrState();
+    if(st !== discState){ discState = st; discPick = (!st || st === 'ohio') ? 'Yes' : 'No'; }
+    el('da-disc-note').textContent = !st ? 'Sets itself from the property address: on for Ohio, off for every other state.'
+      : st === 'ohio' ? 'Ohio property: disclosure is needed.'
+      : tcTitle(st) + ' property: disclosure isn\u2019t needed.';
+    el('da-disc-val').value = discPick;
+    document.querySelectorAll('#da-disc .da-acq-btn').forEach(b=>b.classList.toggle('on', b.dataset.disc===discPick));
+    el('da-disc-warn').hidden = !(discPick === 'No' && st === 'ohio');
+    el('da-disc-note').hidden = !el('da-disc-warn').hidden;
+  }
+  document.querySelectorAll('#da-disc .da-acq-btn').forEach(btn=>{
+    btn.addEventListener('click', ()=>{ discPick = btn.dataset.disc; discSync(); });
+  });
+  ['input','blur'].forEach(ev=>addrEl.addEventListener(ev, discSync));
+
   // Sending ACQ selector (single-select)
   document.querySelectorAll('#da-acq .da-acq-btn').forEach(btn=>{
     btn.addEventListener('click', ()=>{
@@ -4586,6 +4623,8 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') lbClose(); }
     el('da-tc-m-phone').addEventListener('blur', e=>{ e.target.value = tcFmtPhone(e.target.value) || e.target.value; });
   }
 
+  discSync();
+
   // Returns the first bad input when something's missing, else null. Also copies
   // the manual inputs into the hidden fields that actually get submitted.
   function tcValidate(){
@@ -4651,6 +4690,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') lbClose(); }
     const v = id => el(id).value.trim();
     const lines = [];
     lines.push('Deal Type - ' + (el('da-dealtype-val').value || 'Cash'));
+    lines.push('Wholesale Disclosure - ' + (el('da-disc-val').value === 'No' ? 'NOT included' : 'Included'));
     const acqVal = el('da-acq-val').value, acqEmail = el('da-acq-email').value;
     if(acqVal) lines.push('Sr. ACQ - ' + acqVal + (acqEmail ? ' (' + acqEmail + ')' : ''));
     const jrVal = el('da-jr-val').value;
@@ -4708,6 +4748,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') lbClose(); }
     // last-chance comma tidy — covers a submit that never fired the blur (Enter key, autofill)
     const fixedAddr = normalizeAddress(addrEl.value);
     if(fixedAddr && fixedAddr !== addrEl.value) addrEl.value = fixedAddr;
+    discSync();
     if(!validate()){ el('da-status').textContent = 'Check the highlighted fields.'; return; }
     el('da-status').textContent = '';
     el('da-summary-field').value = buildSummary();
@@ -4739,6 +4780,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') lbClose(); }
     el('da-jr-val').value='';
     document.querySelectorAll('#da-dealtype .da-acq-btn').forEach(b=>b.classList.toggle('on', b.dataset.dealtype==='Cash'));
     el('da-dealtype-val').value='Cash';
+    discPick = 'Yes'; discState = ''; discSync();
     document.getElementById('da-acq-err').classList.remove('show');
     emdTouched = false;
     pocTouched = false; emailTouched = false;
